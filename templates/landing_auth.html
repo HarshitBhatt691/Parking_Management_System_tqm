@@ -320,7 +320,42 @@
 
 {% block extra_js %}
 <script>
+    // Live CSRF Token Synchronization from browser cookie
+    function getCsrfTokenFromCookie() {
+        let cookieValue = null;
+        if (document.cookie && document.cookie !== '') {
+            const cookies = document.cookie.split(';');
+            for (let i = 0; i < cookies.length; i++) {
+                const cookie = cookies[i].trim();
+                if (cookie.substring(0, 10) === 'csrftoken=') {
+                    cookieValue = decodeURIComponent(cookie.substring(10));
+                    break;
+                }
+            }
+        }
+        return cookieValue;
+    }
+
+    function syncCsrfToken() {
+        const liveToken = getCsrfTokenFromCookie();
+        if (liveToken) {
+            document.querySelectorAll('input[name="csrfmiddlewaretoken"]').forEach(input => {
+                input.value = liveToken;
+            });
+        }
+    }
+
+    // Force fresh page reload if user arrives via browser Back/Forward Cache (bfcache)
+    window.addEventListener('pageshow', function(event) {
+        if (event.persisted) {
+            window.location.reload();
+        } else {
+            syncCsrfToken();
+        }
+    });
+
     function openAuthModal(username, roleName, demoKey, badgeClass, iconClass, description) {
+        syncCsrfToken();
         document.getElementById('modalUsername').value = username;
         document.getElementById('modalPassword').value = '';
         document.getElementById('modalTitle').innerText = roleName;
@@ -338,8 +373,14 @@
         setTimeout(() => document.getElementById('modalPassword')?.focus(), 400);
     }
 
+    // Sync CSRF token on submit
+    document.getElementById('modalLoginForm')?.addEventListener('submit', function() {
+        syncCsrfToken();
+    });
+
     // Auto-open modal if ?role=... or ?login_as=... is specified in query parameters
     document.addEventListener('DOMContentLoaded', function() {
+        syncCsrfToken();
         const urlParams = new URLSearchParams(window.location.search);
         const role = urlParams.get('role') || '{{ selected_role }}';
         if (role) {

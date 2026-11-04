@@ -9,10 +9,29 @@ from django.contrib.auth.models import User
 from django.db.models import Sum, Count, Q
 from django.http import JsonResponse
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from .models import Floor, ParkingSlot, Vehicle, EVChargingSession, SecurityIncident, ProfileSettings
 from .forms import VehicleCheckInForm, VehicleEditForm, ProfileSettingsForm, SecurityIncidentForm
 from .rto_validator import validate_and_normalize_plate
+
+
+# ---------------------------------------------------------
+# CSRF RESILIENCY & CUSTOM FAILURE HANDLER
+# ---------------------------------------------------------
+@never_cache
+def csrf_failure_view(request, reason=""):
+    """
+    Catches CSRF token rotation or back-button session expiration,
+    and smoothly redirects back to the launchpad with a clear alert
+    instead of halting with a raw 403 Forbidden screen.
+    """
+    messages.warning(
+        request,
+        "Security session refreshed. Please sign in to access your workstation."
+    )
+    return redirect('landing_auth')
 
 
 # ---------------------------------------------------------
@@ -78,10 +97,13 @@ def require_role(allowed_roles):
 # ---------------------------------------------------------
 # 1. AUTH & PERSONA LAUNCHPAD (LANDING PAGE - /)
 # ---------------------------------------------------------
+@never_cache
+@ensure_csrf_cookie
 def landing_auth(request):
     """
     Main authentication entry point. Displays interactive stakeholder
     tiles which trigger credential authentication with zero security bypass.
+    Protected by @never_cache and @ensure_csrf_cookie to eliminate stale CSRF tokens.
     """
     settings, _ = ProfileSettings.objects.get_or_create(id=1)
 
@@ -98,12 +120,12 @@ def landing_auth(request):
         password = request.POST.get('password', '').strip()
         next_target = request.POST.get('next', '').strip()
 
-        # Switch user cleanly if already signed in as someone else
-        if request.user.is_authenticated and request.user.username != username:
-            logout(request)
-
         user = authenticate(request, username=username, password=password)
         if user is not None:
+            # Cleanly switch active session if different user was logged in
+            if request.user.is_authenticated and request.user.username != user.username:
+                logout(request)
+
             login(request, user)
             user_role = get_user_role(user)
             messages.success(request, f"Authenticated successfully as {user.first_name or user.username} ({user_role.upper()} Workstation).")
@@ -146,6 +168,7 @@ def quick_persona_login(request, persona):
     return redirect(f"/?role={persona.lower()}")
 
 
+@never_cache
 def logout_view(request):
     logout(request)
     messages.info(request, "You have been signed out. Enter credentials to access a workstation.")
@@ -155,6 +178,7 @@ def logout_view(request):
 # ---------------------------------------------------------
 # 2. OPERATOR / CASHIER WORKSTATION (/operator/)
 # ---------------------------------------------------------
+@never_cache
 @require_role(['operator'])
 def operator_terminal(request):
     """
@@ -330,6 +354,7 @@ def receipt_view(request, vehicle_id):
 # ---------------------------------------------------------
 # 3. CUSTOMER / DRIVER SELF-SERVICE PORTAL (/customer/)
 # ---------------------------------------------------------
+@never_cache
 def customer_portal(request):
     """
     Customer driver self-service interface (publicly accessible):
@@ -376,6 +401,7 @@ def customer_portal(request):
 # ---------------------------------------------------------
 # 4. SECURITY GUARD CONSOLE (/security/)
 # ---------------------------------------------------------
+@never_cache
 @require_role(['guard'])
 def security_console(request):
     """
@@ -448,6 +474,7 @@ def security_toggle_barrier(request, barrier_type):
 # ---------------------------------------------------------
 # 5. OPERATIONS MANAGER CONSOLE (/manager/)
 # ---------------------------------------------------------
+@never_cache
 @require_role(['manager'])
 def manager_console(request):
     """
@@ -503,6 +530,7 @@ def manager_console(request):
 # ---------------------------------------------------------
 # 6. ADMIN / OWNER CONSOLE (/admin-console/)
 # ---------------------------------------------------------
+@never_cache
 @require_role(['admin'])
 def admin_console(request):
     """

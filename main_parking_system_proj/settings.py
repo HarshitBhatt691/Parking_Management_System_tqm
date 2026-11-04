@@ -125,3 +125,6 @@ STATIC_URL = '/static/'
 # https://docs.djangoproject.com/en/3.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# Custom CSRF Failure Handler (Smooth recovery without raw 403 screen)
+CSRF_FAILURE_VIEW = 'core_parking_system_app1.views.csrf_failure_view'
