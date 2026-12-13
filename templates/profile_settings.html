@@ -34,17 +34,17 @@
                         <div class="col-md-4">
                             <label class="form-label fw-bold small text-muted text-uppercase">Hourly Rate (₹/hr)</label>
                             {{ form.hourly_rate }}
-                            <small class="text-muted">Standard parking tariff</small>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label fw-bold small text-muted text-uppercase">Daily Max Cap (₹/day)</label>
-                            {{ form.daily_max_rate }}
-                            <small class="text-muted">24-hour ceiling cap</small>
+                            <small class="text-muted">Applied per hour with no daily cap</small>
                         </div>
                         <div class="col-md-4">
                             <label class="form-label fw-bold small text-muted text-uppercase">EV Rate (₹/kWh)</label>
                             {{ form.ev_rate_per_kwh }}
                             <small class="text-muted">Fast charging energy</small>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-bold small text-muted text-uppercase">Total Bay Capacity</label>
+                            {{ form.total_capacity }}
+                            <small class="text-muted">Total facility parking slots</small>
                         </div>
                     </div>
 

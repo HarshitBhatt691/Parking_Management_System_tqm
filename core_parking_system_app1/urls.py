@@ -10,7 +10,6 @@ urlpatterns = [
     # 2. Stakeholder Dedicated Workstations
     path('operator/', views.operator_terminal, name='operator_terminal'),
     path('dashboard/', views.operator_terminal, name='dashboard'),  # backward compatibility alias
-    path('customer/', views.customer_portal, name='customer_portal'),
     path('security/', views.security_console, name='security_console'),
     path('manager/', views.manager_console, name='manager_console'),
     path('admin-console/', views.admin_console, name='admin_console'),
@@ -30,7 +29,9 @@ urlpatterns = [
     path('history/', views.parking_history, name='parking_history'),
     path('profile/', views.profile_settings, name='profile_settings'),
 
-    # 6. APIs
+    # 6. APIs & ANPR Gate Camera Endpoints
     path('api/validate-plate/', views.api_validate_plate, name='api_validate_plate'),
+    path('api/anpr/scan/', views.api_anpr_scan, name='api_anpr_scan'),
+    path('api/anpr/sample-frame/', views.api_anpr_sample_frame, name='api_anpr_sample_frame'),
     path('api/reset-seed/', views.api_reset_seed, name='api_reset_seed'),
 ]

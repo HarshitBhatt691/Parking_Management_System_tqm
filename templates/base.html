@@ -183,32 +183,23 @@
                                 </a>
                             </li>
                         {% elif is_guard %}
-                            <!-- 🛡️ SECURITY GUARD LINKS: STRICTLY Security Gate Only! (No Operator, No Manager, No Admin!) -->
+                            <!-- 🛡️ SECURITY GUARD LINKS: Strictly Security Gate + Find Car Locator! -->
                             <li class="nav-item">
                                 <a class="nav-link px-3 rounded-pill text-white fw-bold" href="{% url 'security_console' %}">
                                     <i class="bi bi-shield-lock-fill me-1 text-warning"></i> Security Gate Console
                                 </a>
                             </li>
                             <li class="nav-item">
-                                <a class="nav-link px-3 rounded-pill text-light" href="{% url 'customer_portal' %}">
-                                    <i class="bi bi-search me-1 text-info"></i> Plate Scanner Lookup
+                                <a class="nav-link px-3 rounded-pill text-light" href="{% url 'security_console' %}#guard-vehicle-locator">
+                                    <i class="bi bi-geo-alt-fill me-1 text-info"></i> Find My Car &amp; EV Lookup
                                 </a>
                             </li>
-                        {% elif is_customer %}
-                            <!-- 🚙 DRIVER CUSTOMER LINKS -->
                             <li class="nav-item">
-                                <a class="nav-link px-3 rounded-pill text-white fw-bold" href="{% url 'customer_portal' %}">
-                                    <i class="bi bi-geo-alt-fill me-1 text-info"></i> Driver Self-Service
+                                <a class="nav-link px-3 rounded-pill text-light" href="{% url 'security_console' %}#anpr-gate-feed">
+                                    <i class="bi bi-camera-video-fill me-1 text-primary"></i> ANPR Gate Feed
                                 </a>
                             </li>
                         {% endif %}
-                    {% else %}
-                        <!-- 🌐 ANONYMOUS PUBLIC VISITOR (On Landing Page): Zero internal terminals exposed! -->
-                        <li class="nav-item">
-                            <a class="nav-link px-3 rounded-pill text-light" href="{% url 'customer_portal' %}">
-                                <i class="bi bi-geo-alt-fill me-1 text-info"></i> Driver Self-Service & EV Locator
-                            </a>
-                        </li>
                     {% endif %}
                 </ul>
 
@@ -323,10 +314,6 @@
                                 <td><span class="kbd-key">Alt</span> + <span class="kbd-key">Y</span></td>
                             </tr>
                             <tr>
-                                <td><i class="bi bi-geo-alt text-info me-2"></i>Customer Self-Service</td>
-                                <td><span class="kbd-key">Alt</span> + <span class="kbd-key">C</span></td>
-                            </tr>
-                            <tr>
                                 <td><i class="bi bi-moon-stars text-warning me-2"></i>Toggle Dark/Light Mode</td>
                                 <td><span class="kbd-key">Alt</span> + <span class="kbd-key">T</span></td>
                             </tr>
@@ -392,9 +379,6 @@
             } else if (e.altKey && (e.key === 'y' || e.key === 'Y')) {
                 e.preventDefault();
                 window.location.href = "{% url 'parking_history' %}";
-            } else if (e.altKey && (e.key === 'c' || e.key === 'C')) {
-                e.preventDefault();
-                window.location.href = "{% url 'customer_portal' %}";
             } else if (e.altKey && (e.key === 't' || e.key === 'T')) {
                 e.preventDefault();
                 toggleTheme();

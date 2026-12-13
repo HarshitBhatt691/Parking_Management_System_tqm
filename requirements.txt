@@ -1,3 +1,4 @@
 Django
-matplotlib
-pandas
+Pillow
+opencv-python-headless
+rapidocr-onnxruntime

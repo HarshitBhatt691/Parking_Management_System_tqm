@@ -89,11 +89,164 @@
                 <div class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 px-3 py-2 fs-7">
                     <i class="bi bi-lightning-charge-fill me-1"></i> EV Charging: <strong>{{ active_ev_count }}</strong>
                 </div>
+                <div id="gateBarrierBadge" class="badge {% if barrier_entry == 'OPEN' %}bg-success{% else %}bg-secondary{% endif %} px-3 py-2 fs-7">
+                    <i class="bi bi-boom-gate me-1"></i> Gate #1: <strong>{{ barrier_entry }}</strong>
+                </div>
+
+                <!-- ANPR Camera Scanner Toggle Button -->
+                <button class="btn btn-dark rounded-pill px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" type="button" data-bs-toggle="collapse" data-bs-target="#anprScannerPanel" aria-expanded="true">
+                    <i class="bi bi-camera-video-fill text-info"></i> ANPR Gate Cam
+                </button>
 
                 <!-- Primary Check-In CTA Button -->
                 <button class="btn btn-primary rounded-pill px-4 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#checkInModal">
                     <i class="bi bi-plus-circle-fill fs-5"></i> Check In Vehicle <span class="badge bg-white text-primary small d-none d-md-inline">Alt+N</span>
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ANPR Gate Lane #1 Camera Scanner & Auto-Registration Panel -->
+    <div class="col-12 collapse show" id="anprScannerPanel">
+        <div class="card card-custom border-top border-4 border-info">
+            <div class="card-header bg-transparent border-0 pt-3 pb-2 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="pulse-indicator bg-info"></span>
+                    <h5 class="fw-bold mb-0"><i class="bi bi-camera-fill text-info me-1"></i> ANPR Gate Lane #1 Camera Scanner</h5>
+                    <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25">Zero-Touch Auto-Registration</span>
+                </div>
+                <div class="d-flex align-items-center gap-3">
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" id="anprAutoRegisterSwitch" checked>
+                        <label class="form-check-label small fw-semibold" for="anprAutoRegisterSwitch">Auto-Register &amp; Open Gate</label>
+                    </div>
+                    <div class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" id="anprEvChargeSwitch">
+                        <label class="form-check-label small fw-semibold" for="anprEvChargeSwitch">Request EV Fast Charge</label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card-body px-4 pb-4">
+                <div class="row g-4 align-items-stretch">
+                    <!-- Left: Camera Feed / Preview Viewport -->
+                    <div class="col-12 col-lg-5">
+                        <div class="rounded-3 bg-dark text-light p-3 h-100 d-flex flex-column justify-content-between position-relative">
+                            <div class="d-flex justify-content-between align-items-center mb-2 small">
+                                <span class="font-monospace text-info"><i class="bi bi-record-circle text-danger me-1"></i>CAM: GATE-CAM-01 (INGRESS)</span>
+                                <span id="anprCamStatus" class="badge bg-secondary">Standby</span>
+                            </div>
+
+                            <div class="ratio ratio-16x9 bg-black rounded overflow-hidden border border-secondary d-flex align-items-center justify-content-center mb-3">
+                                <video id="anprVideo" class="w-100 h-100 object-fit-cover d-none" autoplay playsinline muted></video>
+                                <img id="anprPreviewImg" class="w-100 h-100 object-fit-contain d-none" alt="ANPR Gate Frame">
+                                <div id="anprPlaceholder" class="text-center text-secondary p-3">
+                                    <i class="bi bi-camera-video fs-1 d-block mb-2 text-info opacity-75"></i>
+                                    <div class="small">Start live webcam, upload a vehicle photo, or trigger a simulated gate arrival below.</div>
+                                </div>
+                                <canvas id="anprCanvas" class="d-none"></canvas>
+                            </div>
+
+                            <!-- Controls -->
+                            <div class="d-flex flex-wrap gap-2">
+                                <button type="button" id="startCamBtn" class="btn btn-sm btn-outline-info rounded-pill fw-semibold">
+                                    <i class="bi bi-webcam me-1"></i> Start Webcam
+                                </button>
+                                <button type="button" id="captureScanBtn" class="btn btn-sm btn-info text-dark rounded-pill fw-bold d-none">
+                                    <i class="bi bi-upc-scan me-1"></i> Capture &amp; Auto-Register
+                                </button>
+                                <button type="button" id="stopCamBtn" class="btn btn-sm btn-outline-danger rounded-pill d-none">
+                                    <i class="bi bi-stop-circle me-1"></i> Stop
+                                </button>
+
+                                <label class="btn btn-sm btn-outline-light rounded-pill fw-semibold mb-0" for="anprFileInput">
+                                    <i class="bi bi-upload me-1"></i> Upload Car Photo
+                                </label>
+                                <input type="file" id="anprFileInput" accept="image/*" class="d-none">
+
+                                <select id="anprVehicleTypeHint" class="form-select form-select-sm bg-dark text-light border-secondary w-auto rounded-pill">
+                                    <option value="Auto">Type: Auto Detect</option>
+                                    <option value="Sedan">Sedan</option>
+                                    <option value="SUV">SUV</option>
+                                    <option value="Hatchback">Hatchback</option>
+                                    <option value="Electric Vehicle (EV)">Electric Vehicle (EV)</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right: Scan Result Telemetry, Demo Simulator & Recent Captures -->
+                    <div class="col-12 col-lg-7 d-flex flex-column justify-content-between gap-3">
+                        <!-- Live Scan Result Banner -->
+                        <div id="anprResultBox" class="p-3 rounded-3 border bg-light dark:bg-slate-800">
+                            <div class="d-flex align-items-center gap-2 text-muted small">
+                                <i class="bi bi-cpu text-info fs-5"></i>
+                                <span>Ready to scan approaching vehicles. Valid Indian plates auto-allocate a bay and raise Gate #1; invalid RTO plates (e.g. <code>UK-87</code>) and duplicates are blocked automatically.</span>
+                            </div>
+                        </div>
+
+                        <!-- Quick Gate Camera Arrival Simulator (Demo Helper) -->
+                        <div class="p-3 rounded-3 border bg-light dark:bg-slate-800">
+                            <div class="small fw-bold text-muted text-uppercase mb-2">
+                                <i class="bi bi-lightning-fill text-warning me-1"></i> Gate Camera Simulator (Test Real OCR + Poka-Yoke Pipeline)
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-success rounded-pill fw-semibold" onclick="simulateGateCamera('UK-04-TA-7788', false)">
+                                    <i class="bi bi-car-front me-1"></i> Scan Valid Car (UK-04-TA-7788)
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-info rounded-pill fw-semibold" onclick="simulateGateCamera('DL-01-EV-4455', true)">
+                                    <i class="bi bi-lightning-charge me-1"></i> Scan EV Arrival (DL-01-EV-4455)
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-danger rounded-pill fw-semibold" onclick="simulateGateCamera('UK-87-AB-1234', false)">
+                                    <i class="bi bi-shield-x me-1"></i> Scan Invalid RTO (UK-87-AB-1234)
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Recent ANPR Captures Mini Feed -->
+                        <div>
+                            <div class="small fw-bold text-muted text-uppercase mb-2">Recent Camera Captures (GATE-CAM-01)</div>
+                            <div class="table-responsive" style="max-height: 150px; overflow-y: auto;">
+                                <table class="table table-sm align-middle mb-0 small">
+                                    <thead>
+                                        <tr class="text-muted">
+                                            <th>Time</th>
+                                            <th>Detected Plate</th>
+                                            <th>Conf.</th>
+                                            <th>Outcome</th>
+                                            <th>Bay</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for log in anpr_logs %}
+                                            <tr>
+                                                <td class="text-muted">{{ log.timestamp|date:"H:i:s" }}</td>
+                                                <td class="font-monospace fw-bold">{{ log.detected_plate|default:"Unreadable" }}</td>
+                                                <td>{{ log.confidence }}%</td>
+                                                <td>
+                                                    {% if log.status == 'AUTO_REGISTERED' %}
+                                                        <span class="badge bg-success-subtle text-success">Auto-Registered</span>
+                                                    {% elif log.status == 'DUPLICATE_BLOCKED' %}
+                                                        <span class="badge bg-warning-subtle text-warning">Duplicate Blocked</span>
+                                                    {% elif log.status == 'REJECTED_INVALID_RTO' %}
+                                                        <span class="badge bg-danger-subtle text-danger">RTO Rejected</span>
+                                                    {% else %}
+                                                        <span class="badge bg-secondary-subtle text-secondary">{{ log.status }}</span>
+                                                    {% endif %}
+                                                </td>
+                                                <td class="font-monospace">{{ log.assigned_slot.slot_number|default:"—" }}</td>
+                                            </tr>
+                                        {% empty %}
+                                            <tr>
+                                                <td colspan="5" class="text-muted text-center py-2">No camera scans recorded yet.</td>
+                                            </tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -213,7 +366,7 @@
                     <span class="badge bg-primary rounded-pill">{{ active_vehicles|length }}</span>
                 </div>
                 <div class="small text-muted">
-                    Tariff: <strong>₹{{ settings.hourly_rate }}/hr</strong> (Max ₹{{ settings.daily_max_rate }}/day) &bull; EV: <strong>₹{{ settings.ev_rate_per_kwh }}/kWh</strong>
+                    Tariff: <strong>₹{{ settings.hourly_rate }}/hr</strong> &bull; EV: <strong>₹{{ settings.ev_rate_per_kwh }}/kWh</strong>
                 </div>
             </div>
 
@@ -236,6 +389,9 @@
                                 <tr>
                                     <td class="ps-4">
                                         <span class="font-monospace fw-bold fs-6">{{ veh.license_plate }}</span>
+                                        {% if veh.entry_source == 'ANPR' %}
+                                            <span class="badge bg-info bg-opacity-10 text-info border border-info border-opacity-25 ms-1 small" title="Auto-registered via ANPR Gate Camera"><i class="bi bi-camera-fill"></i> ANPR</span>
+                                        {% endif %}
                                         {% if veh.is_ev %}
                                             <span class="badge ev-badge ms-1 small">⚡ EV</span>
                                         {% endif %}
@@ -450,6 +606,188 @@
                 isEvCheckbox.checked = true;
             }
         });
+    }
+
+    // ---------------------------------------------------------
+    // ANPR GATE CAMERA SCANNER & AUTO-REGISTRATION LOGIC
+    // ---------------------------------------------------------
+    const anprVideo = document.getElementById('anprVideo');
+    const anprCanvas = document.getElementById('anprCanvas');
+    const anprPreviewImg = document.getElementById('anprPreviewImg');
+    const anprPlaceholder = document.getElementById('anprPlaceholder');
+    const anprCamStatus = document.getElementById('anprCamStatus');
+    const anprResultBox = document.getElementById('anprResultBox');
+    const startCamBtn = document.getElementById('startCamBtn');
+    const stopCamBtn = document.getElementById('stopCamBtn');
+    const captureScanBtn = document.getElementById('captureScanBtn');
+    const anprFileInput = document.getElementById('anprFileInput');
+    let anprStream = null;
+
+    function getCookie(name) {
+        let val = null;
+        if (document.cookie && document.cookie !== '') {
+            for (const c of document.cookie.split(';')) {
+                const trimmed = c.trim();
+                if (trimmed.startsWith(name + '=')) {
+                    val = decodeURIComponent(trimmed.substring(name.length + 1));
+                    break;
+                }
+            }
+        }
+        return val;
+    }
+
+    function renderAnprResult(data) {
+        if (!anprResultBox) return;
+        if (data.snapshot_url && anprPreviewImg) {
+            anprPreviewImg.src = data.snapshot_url;
+            anprPreviewImg.classList.remove('d-none');
+            anprVideo?.classList.add('d-none');
+            anprPlaceholder?.classList.add('d-none');
+        }
+
+        if (data.success && data.status === 'AUTO_REGISTERED') {
+            anprResultBox.className = "p-3 rounded-3 border border-success bg-success bg-opacity-10";
+            anprResultBox.innerHTML = `
+                <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+                    <div>
+                        <div class="fw-bold text-success fs-6"><i class="bi bi-check-circle-fill me-1"></i> AUTO-REGISTERED: <span class="font-monospace">${data.normalized_plate}</span></div>
+                        <div class="small mt-1">Allotted Bay: <strong class="font-monospace">${data.slot_number}</strong> (${data.floor_name}) &bull; Confidence: <strong>${data.confidence}%</strong></div>
+                        <div class="small text-muted">RTO: ${data.details?.state_name || ''} (${data.details?.district_name || ''}) &bull; Raw OCR: <code>${data.raw_ocr_text || data.normalized_plate}</code></div>
+                    </div>
+                    <span class="badge bg-success px-3 py-2"><i class="bi bi-boom-gate me-1"></i> Gate #1 OPEN</span>
+                </div>
+            `;
+        } else if (data.success && data.status === 'MANUAL_REVIEW') {
+            anprResultBox.className = "p-3 rounded-3 border border-primary bg-primary bg-opacity-10";
+            anprResultBox.innerHTML = `
+                <div class="fw-bold text-primary"><i class="bi bi-eye-fill me-1"></i> Verified Plate Ready for Check-In: <span class="font-monospace">${data.normalized_plate}</span> (${data.confidence}%)</div>
+                <div class="small text-muted mt-1">Raw OCR: <code>${data.raw_ocr_text}</code>. Opening Check-In modal with pre-filled plate...</div>
+            `;
+            if (plateInput) {
+                plateInput.value = data.normalized_plate;
+                checkRTOValidation();
+                new bootstrap.Modal(document.getElementById('checkInModal')).show();
+            }
+        } else {
+            const isDup = data.status === 'DUPLICATE_BLOCKED';
+            anprResultBox.className = `p-3 rounded-3 border ${isDup ? 'border-warning bg-warning' : 'border-danger bg-danger'} bg-opacity-10`;
+            anprResultBox.innerHTML = `
+                <div class="fw-bold ${isDup ? 'text-warning' : 'text-danger'}">
+                    <i class="bi ${isDup ? 'bi-exclamation-triangle-fill' : 'bi-shield-x'} me-1"></i> ${data.status}: ${data.message}
+                </div>
+                <div class="small text-muted mt-1">
+                    ${data.raw_ocr_text ? `Raw OCR: <code>${data.raw_ocr_text}</code> &bull; ` : ''}Confidence: ${data.confidence || 0}% &bull; Gate #1 remains <strong>CLOSED</strong>
+                </div>
+            `;
+        }
+    }
+
+    // Restore last scan banner across reload after auto-registration
+    document.addEventListener('DOMContentLoaded', function() {
+        const saved = sessionStorage.getItem('parksmart_last_anpr');
+        if (saved) {
+            try {
+                renderAnprResult(JSON.parse(saved));
+            } catch (e) {}
+            sessionStorage.removeItem('parksmart_last_anpr');
+        }
+    });
+
+    async function submitAnprScan(formData) {
+        anprCamStatus.className = "badge bg-warning text-dark";
+        anprCamStatus.innerText = "Scanning OCR...";
+        anprResultBox.className = "p-3 rounded-3 border bg-info bg-opacity-10";
+        anprResultBox.innerHTML = `<div class="small fw-semibold text-info"><span class="spinner-border spinner-border-sm me-2"></span>Analyzing plate frame & verifying RTO registry...</div>`;
+
+        formData.append('auto_register', document.getElementById('anprAutoRegisterSwitch')?.checked ? 'true' : 'false');
+        formData.append('ev_charging', document.getElementById('anprEvChargeSwitch')?.checked ? 'true' : 'false');
+        formData.append('vehicle_type', document.getElementById('anprVehicleTypeHint')?.value || 'Auto');
+
+        try {
+            const resp = await fetch("{% url 'api_anpr_scan' %}", {
+                method: 'POST',
+                headers: { 'X-CSRFToken': getCookie('csrftoken') },
+                body: formData
+            });
+            const data = await resp.json();
+            anprCamStatus.className = data.success ? "badge bg-success" : "badge bg-danger";
+            anprCamStatus.innerText = data.status || (data.success ? "Verified" : "Blocked");
+            renderAnprResult(data);
+
+            if (data.success && data.status === 'AUTO_REGISTERED') {
+                sessionStorage.setItem('parksmart_last_anpr', JSON.stringify(data));
+                setTimeout(() => window.location.reload(), 900);
+            }
+        } catch (err) {
+            anprCamStatus.className = "badge bg-danger";
+            anprCamStatus.innerText = "Error";
+            anprResultBox.className = "p-3 rounded-3 border border-danger bg-danger bg-opacity-10";
+            anprResultBox.innerHTML = `<div class="text-danger small fw-bold">ANPR scan failed: ${err}</div>`;
+        }
+    }
+
+    startCamBtn?.addEventListener('click', async function() {
+        try {
+            anprStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            anprVideo.srcObject = anprStream;
+            anprVideo.classList.remove('d-none');
+            anprPreviewImg.classList.add('d-none');
+            anprPlaceholder.classList.add('d-none');
+            captureScanBtn.classList.remove('d-none');
+            stopCamBtn.classList.remove('d-none');
+            startCamBtn.classList.add('d-none');
+            anprCamStatus.className = "badge bg-success";
+            anprCamStatus.innerText = "Live Feed";
+        } catch (err) {
+            alert("Could not access webcam (" + err.message + "). You can upload a vehicle photo or use the Gate Simulator instead.");
+        }
+    });
+
+    stopCamBtn?.addEventListener('click', function() {
+        if (anprStream) {
+            anprStream.getTracks().forEach(t => t.stop());
+            anprStream = null;
+        }
+        anprVideo.classList.add('d-none');
+        anprPlaceholder.classList.remove('d-none');
+        captureScanBtn.classList.add('d-none');
+        stopCamBtn.classList.add('d-none');
+        startCamBtn.classList.remove('d-none');
+        anprCamStatus.className = "badge bg-secondary";
+        anprCamStatus.innerText = "Standby";
+    });
+
+    captureScanBtn?.addEventListener('click', function() {
+        if (!anprVideo || !anprVideo.videoWidth) return;
+        anprCanvas.width = anprVideo.videoWidth;
+        anprCanvas.height = anprVideo.videoHeight;
+        anprCanvas.getContext('2d').drawImage(anprVideo, 0, 0);
+        const dataUrl = anprCanvas.toDataURL('image/jpeg', 0.92);
+        const fd = new FormData();
+        fd.append('image_base64', dataUrl);
+        submitAnprScan(fd);
+    });
+
+    anprFileInput?.addEventListener('change', function() {
+        if (!this.files || !this.files[0]) return;
+        const fd = new FormData();
+        fd.append('image', this.files[0]);
+        submitAnprScan(fd);
+        this.value = '';
+    });
+
+    async function simulateGateCamera(plate, isEv) {
+        const url = `{% url 'api_anpr_sample_frame' %}?plate=${encodeURIComponent(plate)}&ev=${isEv ? '1' : '0'}`;
+        const resp = await fetch(url);
+        const blob = await resp.blob();
+        const file = new File([blob], `${plate}.jpg`, { type: 'image/jpeg' });
+        const fd = new FormData();
+        fd.append('image', file);
+        if (isEv && document.getElementById('anprEvChargeSwitch')) {
+            document.getElementById('anprEvChargeSwitch').checked = true;
+        }
+        submitAnprScan(fd);
     }
 </script>
 {% endblock %}

@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Floor, ParkingSlot, Vehicle, EVChargingSession, SecurityIncident, ProfileSettings
+from .models import Floor, ParkingSlot, Vehicle, EVChargingSession, SecurityIncident, ANPRGateLog, ProfileSettings
 
 
 @admin.register(Floor)
@@ -19,8 +19,8 @@ class ParkingSlotAdmin(admin.ModelAdmin):
 
 @admin.register(Vehicle)
 class VehicleAdmin(admin.ModelAdmin):
-    list_display = ('license_plate', 'vehicle_type', 'slot', 'status', 'is_ev', 'ev_charging_requested', 'entry_time', 'fee')
-    list_filter = ('status', 'vehicle_type', 'is_ev', 'ev_charging_requested', 'slot__floor')
+    list_display = ('license_plate', 'vehicle_type', 'entry_source', 'slot', 'status', 'is_ev', 'ev_charging_requested', 'entry_time', 'fee')
+    list_filter = ('status', 'entry_source', 'vehicle_type', 'is_ev', 'ev_charging_requested', 'slot__floor')
     search_fields = ('license_plate', 'vehicle_type')
     ordering = ('-entry_time',)
 
@@ -40,6 +40,14 @@ class SecurityIncidentAdmin(admin.ModelAdmin):
     ordering = ('-timestamp',)
 
 
+@admin.register(ANPRGateLog)
+class ANPRGateLogAdmin(admin.ModelAdmin):
+    list_display = ('camera_id', 'detected_plate', 'confidence', 'status', 'assigned_slot', 'timestamp')
+    list_filter = ('status', 'camera_id', 'timestamp')
+    search_fields = ('detected_plate', 'raw_ocr_text', 'notes')
+    ordering = ('-timestamp',)
+
+
 @admin.register(ProfileSettings)
 class ProfileSettingsAdmin(admin.ModelAdmin):
-    list_display = ('facility_name', 'operator_name', 'hourly_rate', 'daily_max_rate', 'ev_rate_per_kwh', 'total_capacity')
+    list_display = ('facility_name', 'operator_name', 'hourly_rate', 'ev_rate_per_kwh', 'total_capacity')

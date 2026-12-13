@@ -16,9 +16,6 @@ def auth_role_context(request):
     elif user.username == 'guard':
         role = 'guard'
         role_name = 'Security Guard'
-    elif user.username == 'customer':
-        role = 'customer'
-        role_name = 'Driver / Customer'
     else:
         role = 'operator'
         role_name = 'Gate Operator / Cashier'
@@ -30,5 +27,4 @@ def auth_role_context(request):
         'is_manager': (role == 'manager'),
         'is_operator': (role == 'operator'),
         'is_guard': (role == 'guard'),
-        'is_customer': (role == 'customer'),
     }

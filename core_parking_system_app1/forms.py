@@ -91,13 +91,12 @@ class ProfileSettingsForm(forms.ModelForm):
         model = ProfileSettings
         fields = [
             'facility_name', 'operator_name', 'hourly_rate',
-            'daily_max_rate', 'ev_rate_per_kwh', 'total_capacity', 'contact_email'
+            'ev_rate_per_kwh', 'total_capacity', 'contact_email'
         ]
         widgets = {
             'facility_name': forms.TextInput(attrs={'class': 'form-control'}),
             'operator_name': forms.TextInput(attrs={'class': 'form-control'}),
             'hourly_rate': forms.NumberInput(attrs={'class': 'form-control', 'step': '1.00'}),
-            'daily_max_rate': forms.NumberInput(attrs={'class': 'form-control', 'step': '10.00'}),
             'ev_rate_per_kwh': forms.NumberInput(attrs={'class': 'form-control', 'step': '0.50'}),
             'total_capacity': forms.NumberInput(attrs={'class': 'form-control'}),
             'contact_email': forms.EmailInput(attrs={'class': 'form-control'}),

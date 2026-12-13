@@ -7,14 +7,17 @@ from django.contrib import messages
 from django.contrib.auth import login, logout, authenticate
 from django.contrib.auth.models import User
 from django.db.models import Sum, Count, Q
-from django.http import JsonResponse
+from django.core.files.base import ContentFile
+from django.http import HttpResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
+from django.views.decorators.http import require_POST
 
-from .models import Floor, ParkingSlot, Vehicle, EVChargingSession, SecurityIncident, ProfileSettings
+from .models import Floor, ParkingSlot, Vehicle, EVChargingSession, SecurityIncident, ANPRGateLog, ProfileSettings
 from .forms import VehicleCheckInForm, VehicleEditForm, ProfileSettingsForm, SecurityIncidentForm
 from .rto_validator import validate_and_normalize_plate
+from .anpr_engine import decode_image_input, generate_demo_plate_image, scan_plate_from_image
 
 
 # ---------------------------------------------------------
@@ -47,8 +50,6 @@ def get_user_role(user):
         return 'manager'
     if user.username == 'guard':
         return 'guard'
-    if user.username == 'customer':
-        return 'customer'
     return 'operator'
 
 
@@ -64,6 +65,12 @@ def require_role(allowed_roles):
         @wraps(view_func)
         def _wrapped(request, *args, **kwargs):
             if not request.user.is_authenticated:
+                if request.path.startswith('/api/anpr/'):
+                    return JsonResponse({
+                        'success': False,
+                        'status': 'UNAUTHENTICATED',
+                        'message': 'Authentication required to operate ANPR gate scanner.'
+                    }, status=401)
                 messages.warning(
                     request,
                     "Authentication Required: Please enter your stakeholder credentials to access this workstation."
@@ -76,6 +83,12 @@ def require_role(allowed_roles):
 
             # Strict security denial: Guard trying to access Admin or Manager workstation, etc.
             allowed_labels = ", ".join(r.upper() for r in allowed_roles)
+            if request.path.startswith('/api/anpr/'):
+                return JsonResponse({
+                    'success': False,
+                    'status': 'FORBIDDEN',
+                    'message': f"Access Denied: '{user_role.upper()}' role cannot invoke ANPR gate scan."
+                }, status=403)
             messages.error(
                 request,
                 f"Access Denied (Security Policy): Your account '{request.user.username}' ({user_role.upper()} role) "
@@ -87,7 +100,6 @@ def require_role(allowed_roles):
                 'manager': 'manager_console',
                 'operator': 'operator_terminal',
                 'guard': 'security_console',
-                'customer': 'customer_portal',
             }
             return redirect(role_destinations.get(user_role, 'landing_auth'))
         return _wrapped
@@ -138,7 +150,6 @@ def landing_auth(request):
                 'manager': 'manager_console',
                 'operator': 'operator_terminal',
                 'guard': 'security_console',
-                'customer': 'customer_portal',
             }
             return redirect(role_destinations.get(user_role, 'operator_terminal'))
         else:
@@ -198,6 +209,8 @@ def operator_terminal(request):
     # EV Statistics
     active_ev_charging = EVChargingSession.objects.filter(status='Charging')
     active_ev_count = active_ev_charging.count()
+    anpr_logs = ANPRGateLog.objects.select_related('vehicle', 'assigned_slot', 'assigned_slot__floor')[:8]
+    barrier_entry = request.session.get('barrier_entry', 'CLOSED')
 
     form = VehicleCheckInForm()
 
@@ -210,6 +223,8 @@ def operator_terminal(request):
         'available_spots': available_spots,
         'occupancy_pct': occupancy_pct,
         'active_ev_count': active_ev_count,
+        'anpr_logs': anpr_logs,
+        'barrier_entry': barrier_entry,
         'form': form,
     }
     return render(request, 'operator_terminal.html', context)
@@ -217,6 +232,67 @@ def operator_terminal(request):
 
 # Alias for backward compatibility
 dashboard = operator_terminal
+
+
+def _allocate_parking_slot(vehicle_type: str, is_ev: bool, ev_charging_requested: bool, manual_slot=None):
+    """Selects the requested slot or smart-assigns an optimal vacant bay across B1/G/F1/F2."""
+    if manual_slot and not manual_slot.is_occupied:
+        return manual_slot
+
+    if ev_charging_requested or is_ev:
+        assigned = ParkingSlot.objects.filter(is_occupied=False, is_ev_bay=True).first()
+        if assigned:
+            return assigned
+    elif vehicle_type == 'SUV':
+        assigned = ParkingSlot.objects.filter(is_occupied=False, slot_type='SUV').first()
+        if assigned:
+            return assigned
+
+    return ParkingSlot.objects.filter(is_occupied=False).first()
+
+
+def _register_vehicle_to_slot(
+    license_plate: str,
+    vehicle_type: str,
+    is_ev: bool,
+    ev_charging_requested: bool,
+    entry_source: str = 'Manual',
+    manual_slot=None,
+    settings=None,
+):
+    """Shared helper to create a Vehicle, occupy its slot, and start an EV session when needed."""
+    if settings is None:
+        settings, _ = ProfileSettings.objects.get_or_create(id=1)
+
+    assigned_slot = _allocate_parking_slot(vehicle_type, is_ev, ev_charging_requested, manual_slot=manual_slot)
+    if not assigned_slot:
+        return None, None
+
+    vehicle = Vehicle.objects.create(
+        license_plate=license_plate,
+        vehicle_type=vehicle_type,
+        slot=assigned_slot,
+        status='Parked',
+        entry_source=entry_source,
+        is_ev=is_ev,
+        ev_charging_requested=ev_charging_requested,
+    )
+    assigned_slot.is_occupied = True
+    assigned_slot.save()
+
+    ev_session = None
+    if vehicle.is_ev and (vehicle.ev_charging_requested or assigned_slot.is_ev_bay):
+        ev_session = EVChargingSession.objects.create(
+            vehicle=vehicle,
+            slot=assigned_slot,
+            status='Charging',
+            start_time=vehicle.entry_time,
+            rate_per_kwh=settings.ev_rate_per_kwh,
+            energy_kwh=0.00,
+            total_cost=0.00,
+        )
+
+    return vehicle, ev_session
 
 
 @require_role(['operator'])
@@ -229,47 +305,23 @@ def add_vehicle(request):
     if request.method == 'POST':
         form = VehicleCheckInForm(request.POST)
         if form.is_valid():
-            vehicle = form.save(commit=False)
-            assigned_slot = form.cleaned_data.get('slot')
-
-            # Intelligent Automatic Slot Allocation if none selected manually
-            if not assigned_slot:
-                if vehicle.ev_charging_requested or vehicle.is_ev:
-                    # Prefer Basement B1 EV Bays
-                    assigned_slot = ParkingSlot.objects.filter(is_occupied=False, is_ev_bay=True).first()
-                elif vehicle.vehicle_type == 'SUV':
-                    # Prefer Ground Floor SUV bays
-                    assigned_slot = ParkingSlot.objects.filter(is_occupied=False, slot_type='SUV').first()
-
-                # Fallback to any available slot
-                if not assigned_slot:
-                    assigned_slot = ParkingSlot.objects.filter(is_occupied=False).first()
-
-            if not assigned_slot:
+            cd = form.cleaned_data
+            vehicle, _ = _register_vehicle_to_slot(
+                license_plate=cd['license_plate'],
+                vehicle_type=cd['vehicle_type'],
+                is_ev=cd.get('is_ev', False),
+                ev_charging_requested=cd.get('ev_charging_requested', False),
+                entry_source='Manual',
+                manual_slot=cd.get('slot'),
+                settings=settings,
+            )
+            if not vehicle:
                 messages.error(request, "Parking Lot is 100% FULL! No available bays on any floor.")
                 return redirect('operator_terminal')
 
-            vehicle.slot = assigned_slot
-            vehicle.status = 'Parked'
-            vehicle.save()
-
-            assigned_slot.is_occupied = True
-            assigned_slot.save()
-
-            if vehicle.is_ev and (vehicle.ev_charging_requested or assigned_slot.is_ev_bay):
-                EVChargingSession.objects.create(
-                    vehicle=vehicle,
-                    slot=assigned_slot,
-                    status='Charging',
-                    start_time=vehicle.entry_time,
-                    rate_per_kwh=settings.ev_rate_per_kwh,
-                    energy_kwh=0.00,
-                    total_cost=0.00
-                )
-
             messages.success(
                 request,
-                f"Vehicle {vehicle.license_plate} checked in! Allocated Bay: {assigned_slot.slot_number} ({assigned_slot.floor.name})."
+                f"Vehicle {vehicle.license_plate} checked in! Allocated Bay: {vehicle.slot.slot_number} ({vehicle.slot.floor.name})."
             )
             return redirect('operator_terminal')
         else:
@@ -319,7 +371,6 @@ def exit_vehicle(request, vehicle_id):
 
     fee = vehicle.calculate_fee(
         rate_per_hour=float(settings.hourly_rate),
-        daily_max_cap=float(settings.daily_max_rate),
         ev_rate_kwh=float(settings.ev_rate_per_kwh)
     )
     vehicle.save()
@@ -332,10 +383,11 @@ def exit_vehicle(request, vehicle_id):
     return redirect('receipt_view', vehicle_id=vehicle.id)
 
 
+@require_role(['operator', 'guard', 'manager'])
 def receipt_view(request, vehicle_id):
     """
-    Renders commercial 80mm thermal-style POS invoice / e-receipt.
-    Accessible to operator, admin, or customer.
+    Renders commercial 80mm thermal-style POS invoice / e-receipt
+    for authorized enterprise staff (Operator, Guard, Manager, Admin).
     """
     vehicle = get_object_or_404(Vehicle, id=vehicle_id)
     settings, _ = ProfileSettings.objects.get_or_create(id=1)
@@ -352,85 +404,62 @@ def receipt_view(request, vehicle_id):
 
 
 # ---------------------------------------------------------
-# 3. CUSTOMER / DRIVER SELF-SERVICE PORTAL (/customer/)
-# ---------------------------------------------------------
-@never_cache
-def customer_portal(request):
-    """
-    Customer driver self-service interface (publicly accessible):
-    - 'Find My Car' search by plate
-    - Floor Vacancy Explorer
-    - Live EV battery status and power meter
-    - Digital e-receipt lookup
-    """
-    query = request.GET.get('plate', '').strip()
-    searched_vehicle = None
-    search_error = None
-    ev_session = None
-
-    if query:
-        clean_query = query.replace("-", "").replace(" ", "").upper()
-        vehicles = Vehicle.objects.filter(status='Parked')
-        matched = [v for v in vehicles if v.license_plate.replace("-", "").replace(" ", "").upper() == clean_query]
-
-        if matched:
-            searched_vehicle = matched[0]
-            ev_session = getattr(searched_vehicle, 'ev_session', None)
-        else:
-            exited_matched = [v for v in Vehicle.objects.filter(status='Exited') if v.license_plate.replace("-", "").replace(" ", "").upper() == clean_query]
-            if exited_matched:
-                searched_vehicle = exited_matched[0]
-                ev_session = getattr(searched_vehicle, 'ev_session', None)
-            else:
-                search_error = f"No vehicle found with license plate matching '{query}'. Please check the plate number."
-
-    floors = Floor.objects.all().prefetch_related('slots')
-    settings, _ = ProfileSettings.objects.get_or_create(id=1)
-
-    context = {
-        'query': query,
-        'vehicle': searched_vehicle,
-        'ev_session': ev_session,
-        'search_error': search_error,
-        'floors': floors,
-        'settings': settings,
-    }
-    return render(request, 'customer_portal.html', context)
-
-
-# ---------------------------------------------------------
-# 4. SECURITY GUARD CONSOLE (/security/)
+# 3. SECURITY GUARD CONSOLE (/security/)
 # ---------------------------------------------------------
 @never_cache
 @require_role(['guard'])
 def security_console(request):
     """
-    Dedicated workstation for on-duty security guards:
+    Dedicated enterprise workstation for on-duty security guards:
+    - "Find My Car" Vehicle Locator, Bay Guidance & Live EV Battery Telemetry
+    - Live Multi-Level Floor Vacancy Explorer
     - Simulated Ingress / Egress Barrier gate toggles
-    - Instant License Plate lookups
-    - Security Incident logging and dispatch
+    - ANPR Gate Camera Feed & Security Incident logging
     """
     settings, _ = ProfileSettings.objects.get_or_create(id=1)
     incidents = SecurityIncident.objects.all()[:15]
+    anpr_logs = ANPRGateLog.objects.select_related('vehicle', 'assigned_slot', 'assigned_slot__floor')[:10]
+    floors = Floor.objects.all().prefetch_related('slots')
 
     barrier_entry = request.session.get('barrier_entry', 'CLOSED')
     barrier_exit = request.session.get('barrier_exit', 'CLOSED')
 
-    plate_lookup = request.GET.get('plate_lookup', '').strip()
+    # Unified Guard "Find Car" & Plate Scanner Lookup (supports ?plate_lookup=... or ?plate=...)
+    plate_lookup = (request.GET.get('plate_lookup') or request.GET.get('plate') or '').strip()
     lookup_result = None
     if plate_lookup:
         clean = plate_lookup.replace("-", "").replace(" ", "").upper()
-        active = [v for v in Vehicle.objects.filter(status='Parked') if v.license_plate.replace("-", "").replace(" ", "").upper() == clean]
+        active = [
+            v for v in Vehicle.objects.filter(status='Parked').select_related('slot', 'slot__floor', 'ev_session')
+            if v.license_plate.replace("-", "").replace(" ", "").upper() == clean
+        ]
         if active:
-            lookup_result = {"status": "REGISTERED_ACTIVE", "vehicle": active[0]}
-        else:
-            is_valid_rto, norm_plate, details = validate_and_normalize_plate(plate_lookup)
+            veh = active[0]
             lookup_result = {
-                "status": "UNKNOWN_VISITOR",
-                "is_valid_rto": is_valid_rto,
-                "norm_plate": norm_plate,
-                "details": details
+                "status": "REGISTERED_ACTIVE",
+                "vehicle": veh,
+                "ev_session": getattr(veh, 'ev_session', None),
             }
+        else:
+            exited = [
+                v for v in Vehicle.objects.filter(status='Exited').select_related('slot', 'slot__floor', 'ev_session').order_by('-exit_time')
+                if v.license_plate.replace("-", "").replace(" ", "").upper() == clean
+            ]
+            if exited:
+                veh = exited[0]
+                lookup_result = {
+                    "status": "EXITED_HISTORY",
+                    "vehicle": veh,
+                    "ev_session": getattr(veh, 'ev_session', None),
+                }
+            else:
+                is_valid_rto, norm_plate, details = validate_and_normalize_plate(plate_lookup)
+                lookup_result = {
+                    "status": "UNKNOWN_VISITOR",
+                    "is_valid_rto": is_valid_rto,
+                    "norm_plate": norm_plate,
+                    "details": details,
+                }
 
     form = SecurityIncidentForm()
     if request.method == 'POST' and 'log_incident' in request.POST:
@@ -443,6 +472,8 @@ def security_console(request):
     context = {
         'settings': settings,
         'incidents': incidents,
+        'anpr_logs': anpr_logs,
+        'floors': floors,
         'barrier_entry': barrier_entry,
         'barrier_exit': barrier_exit,
         'lookup_query': plate_lookup,
@@ -625,6 +656,196 @@ def api_validate_plate(request):
         'normalized': message_or_norm if is_valid else None,
         'details': details
     })
+
+
+@require_POST
+@require_role(['operator', 'guard'])
+def api_anpr_scan(request):
+    """
+    ANPR Gate Camera Scanner & Zero-Touch Auto-Registration API.
+    Accepts either an uploaded image file ('image') or a webcam base64 frame ('image_base64'),
+    runs OCR + Poka-Yoke RTO validation + duplicate prevention, and auto-registers the vehicle.
+    """
+    settings, _ = ProfileSettings.objects.get_or_create(id=1)
+    uploaded_file = request.FILES.get('image')
+    image_base64 = request.POST.get('image_base64', '')
+
+    if not uploaded_file and not image_base64 and request.content_type == 'application/json':
+        try:
+            body = json.loads(request.body.decode('utf-8'))
+            image_base64 = body.get('image_base64', '')
+            vehicle_type_hint = body.get('vehicle_type', 'Auto')
+            auto_register = bool(body.get('auto_register', True))
+            ev_charging_req = bool(body.get('ev_charging', False))
+            camera_id = body.get('camera_id', 'GATE-CAM-01')
+        except Exception:
+            return JsonResponse({'success': False, 'status': 'ERROR', 'message': 'Invalid JSON payload.'}, status=400)
+    else:
+        vehicle_type_hint = request.POST.get('vehicle_type', 'Auto')
+        auto_register = request.POST.get('auto_register', 'true').lower() in ('1', 'true', 'yes', 'on')
+        ev_charging_req = request.POST.get('ev_charging', 'false').lower() in ('1', 'true', 'yes', 'on')
+        camera_id = request.POST.get('camera_id', 'GATE-CAM-01')
+
+    try:
+        pil_img, jpeg_bytes, ext = decode_image_input(uploaded_file=uploaded_file, image_base64=image_base64)
+    except Exception as exc:
+        return JsonResponse({'success': False, 'status': 'ERROR', 'message': f'Could not decode camera frame: {exc}'}, status=400)
+
+    scan_res = scan_plate_from_image(pil_img)
+    if not scan_res.get('ocr_available'):
+        return JsonResponse({
+            'success': False,
+            'status': 'OCR_UNAVAILABLE',
+            'message': scan_res.get('rto_message'),
+        }, status=503)
+
+    # Save audit snapshot onto ANPRGateLog
+    log_entry = ANPRGateLog(
+        camera_id=camera_id,
+        raw_ocr_text=scan_res.get('raw_ocr_text', ''),
+        detected_plate=scan_res.get('normalized_plate') or scan_res.get('candidate_plate', '')[:20],
+        confidence=scan_res.get('confidence', 0.0),
+    )
+    snap_name = f"anpr_{timezone.now().strftime('%Y%m%d_%H%M%S_%f')}.{ext}"
+    log_entry.captured_image.save(snap_name, ContentFile(jpeg_bytes), save=False)
+
+    # 1. Poka-Yoke RTO Validation Failure
+    if not scan_res.get('is_valid_rto'):
+        log_entry.status = 'REJECTED_INVALID_RTO'
+        log_entry.notes = scan_res.get('rto_message', 'Invalid or unreadable license plate.')
+        log_entry.save()
+
+        # Log security alert if an invalid RTO plate was actively detected at gate
+        cand = scan_res.get('candidate_plate', '')
+        if cand and len(cand) >= 6:
+            SecurityIncident.objects.create(
+                reporter=f"ANPR Camera ({camera_id})",
+                incident_type='Unauthorized Parking',
+                license_plate=cand[:20],
+                severity='Medium',
+                description=f"ANPR Gate #1 blocked vehicle frame ({cand}): {log_entry.notes}",
+                is_resolved=False,
+            )
+
+        request.session['barrier_entry'] = 'CLOSED'
+        return JsonResponse({
+            'success': False,
+            'status': 'REJECTED_INVALID_RTO',
+            'message': log_entry.notes,
+            'raw_ocr_text': log_entry.raw_ocr_text,
+            'candidate_plate': cand,
+            'confidence': float(log_entry.confidence),
+            'barrier_entry': 'CLOSED',
+            'snapshot_url': log_entry.captured_image.url if log_entry.captured_image else '',
+            'log_id': log_entry.id,
+        })
+
+    normalized_plate = scan_res['normalized_plate']
+    details = scan_res.get('details', {})
+
+    # 2. Duplicate Active Check-In Guard
+    existing_parked = Vehicle.objects.filter(status='Parked', license_plate=normalized_plate).select_related('slot', 'slot__floor').first()
+    if existing_parked:
+        log_entry.status = 'DUPLICATE_BLOCKED'
+        log_entry.vehicle = existing_parked
+        log_entry.assigned_slot = existing_parked.slot
+        bay_info = existing_parked.slot.slot_number if existing_parked.slot else 'Unassigned'
+        log_entry.notes = f"Duplicate scan blocked: {normalized_plate} is already parked in Bay {bay_info}."
+        log_entry.save()
+
+        return JsonResponse({
+            'success': False,
+            'status': 'DUPLICATE_BLOCKED',
+            'message': log_entry.notes,
+            'normalized_plate': normalized_plate,
+            'existing_bay': bay_info,
+            'raw_ocr_text': log_entry.raw_ocr_text,
+            'confidence': float(log_entry.confidence),
+            'barrier_entry': request.session.get('barrier_entry', 'CLOSED'),
+            'snapshot_url': log_entry.captured_image.url if log_entry.captured_image else '',
+            'log_id': log_entry.id,
+        })
+
+    # 3. Scan & Review mode (pre-fills check-in without saving Vehicle yet)
+    if not auto_register:
+        log_entry.status = 'MANUAL_REVIEW'
+        log_entry.notes = f"Scanned {normalized_plate} ({details.get('state_name', '')}) awaiting operator confirmation."
+        log_entry.save()
+        return JsonResponse({
+            'success': True,
+            'status': 'MANUAL_REVIEW',
+            'message': f"Plate {normalized_plate} verified. Ready for operator confirmation.",
+            'normalized_plate': normalized_plate,
+            'details': details,
+            'raw_ocr_text': log_entry.raw_ocr_text,
+            'confidence': float(log_entry.confidence),
+            'snapshot_url': log_entry.captured_image.url if log_entry.captured_image else '',
+            'log_id': log_entry.id,
+        })
+
+    # 4. Zero-Touch Auto-Registration
+    series = details.get('series', '')
+    inferred_ev = ev_charging_req or ('Electric' in vehicle_type_hint) or (vehicle_type_hint == 'Auto' and series == 'EV')
+    resolved_type = 'Electric Vehicle (EV)' if inferred_ev else ('Sedan' if vehicle_type_hint == 'Auto' else vehicle_type_hint)
+
+    vehicle, _ = _register_vehicle_to_slot(
+        license_plate=normalized_plate,
+        vehicle_type=resolved_type,
+        is_ev=inferred_ev,
+        ev_charging_requested=ev_charging_req or (inferred_ev and series == 'EV'),
+        entry_source='ANPR',
+        settings=settings,
+    )
+
+    if not vehicle:
+        log_entry.status = 'MANUAL_REVIEW'
+        log_entry.notes = f"Valid plate {normalized_plate} detected, but facility is 100% full."
+        log_entry.save()
+        request.session['barrier_entry'] = 'CLOSED'
+        return JsonResponse({
+            'success': False,
+            'status': 'LOT_FULL',
+            'message': f"Parking lot is 100% FULL! Cannot allocate bay for {normalized_plate}.",
+            'normalized_plate': normalized_plate,
+            'barrier_entry': 'CLOSED',
+            'snapshot_url': log_entry.captured_image.url if log_entry.captured_image else '',
+        })
+
+    log_entry.status = 'AUTO_REGISTERED'
+    log_entry.vehicle = vehicle
+    log_entry.assigned_slot = vehicle.slot
+    log_entry.notes = f"Auto-registered {normalized_plate} ({resolved_type}) to Bay {vehicle.slot.slot_number} ({vehicle.slot.floor.code})."
+    log_entry.save()
+
+    request.session['barrier_entry'] = 'OPEN'
+
+    return JsonResponse({
+        'success': True,
+        'status': 'AUTO_REGISTERED',
+        'message': f"Camera Auto-Registered {vehicle.license_plate} -> Bay {vehicle.slot.slot_number} ({vehicle.slot.floor.name}). Entry Barrier OPEN!",
+        'vehicle_id': vehicle.id,
+        'normalized_plate': vehicle.license_plate,
+        'vehicle_type': vehicle.vehicle_type,
+        'is_ev': vehicle.is_ev,
+        'slot_number': vehicle.slot.slot_number,
+        'floor_code': vehicle.slot.floor.code,
+        'floor_name': vehicle.slot.floor.name,
+        'details': details,
+        'raw_ocr_text': log_entry.raw_ocr_text,
+        'confidence': float(log_entry.confidence),
+        'barrier_entry': 'OPEN',
+        'snapshot_url': log_entry.captured_image.url if log_entry.captured_image else '',
+        'log_id': log_entry.id,
+    })
+
+
+@require_role(['operator', 'guard'])
+def api_anpr_sample_frame(request):
+    """Generates a realistic synthetic gate camera frame (JPEG) for live ANPR testing."""
+    plate = request.GET.get('plate', 'UK-04-TA-7788')
+    is_ev = request.GET.get('ev', '0') in ('1', 'true', 'yes')
+    img_bytes = generate_demo_plate_image(plate, is_ev=is_ev)
+    return HttpResponse(img_bytes, content_type='image/jpeg')
 
 
 @require_role(['admin'])

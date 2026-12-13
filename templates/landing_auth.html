@@ -37,7 +37,7 @@
                     {% elif is_guard %}
                         <a href="{% url 'security_console' %}" class="btn btn-sm btn-warning text-dark rounded-pill fw-bold px-3">Enter Security Gate</a>
                     {% else %}
-                        <a href="{% url 'customer_portal' %}" class="btn btn-sm btn-info text-dark rounded-pill fw-bold px-3">Enter Customer Portal</a>
+                        <a href="{% url 'operator_terminal' %}" class="btn btn-sm btn-primary rounded-pill fw-bold px-3">Enter Operator Terminal</a>
                     {% endif %}
                     <a href="{% url 'logout' %}" class="btn btn-sm btn-outline-danger rounded-pill px-3">Sign Out</a>
                 </div>
@@ -77,14 +77,14 @@
         </div>
     </div>
 
-    <!-- Stakeholder Workstation Tiles (5 Grid Cards) -->
+    <!-- Stakeholder Workstation Tiles (4 Enterprise Staff Cards) -->
     <div class="col-12 mb-5">
         <div class="text-center mb-4">
-            <h3 class="fw-bold"><i class="bi bi-shield-lock text-primary me-2"></i>Select Workstation to Authenticate</h3>
-            <p class="text-muted small">Click any stakeholder card to open credential verification. Each portal requires authorized role authentication.</p>
+            <h3 class="fw-bold"><i class="bi bi-shield-lock text-primary me-2"></i>Select Staff Workstation to Authenticate</h3>
+            <p class="text-muted small">Click any enterprise role card to open credential verification. Each workstation enforces strict Role-Based Access Control.</p>
         </div>
 
-        <div class="row g-4 row-cols-1 row-cols-md-2 row-cols-xl-5">
+        <div class="row g-4 row-cols-1 row-cols-md-2 row-cols-xl-4">
             <!-- 1. Admin / Owner -->
             <div class="col">
                 <div class="card card-custom card-hover h-100 border-top border-4 border-dark">
@@ -170,7 +170,7 @@
                         <h5 class="fw-bold mb-1">Security Guard</h5>
                         <span class="badge bg-warning text-dark mb-3">Gate Access & Patrol</span>
                         <p class="text-muted small flex-grow-1 text-start">
-                            Simulated ingress/egress barrier toggles, license plate scanner lookup, and security incident dispatch.
+                            "Find My Car" vehicle locator, live floor vacancy map, EV battery lookup, boom barrier overrides, ANPR feed &amp; incident dispatch.
                         </p>
                         <div class="bg-light p-2 rounded mb-3 text-start small font-monospace">
                             <span class="text-muted">Account:</span> guard<br>
@@ -178,86 +178,15 @@
                         </div>
                         <button type="button" 
                                 class="btn btn-warning text-dark w-100 rounded-pill fw-semibold py-2"
-                                onclick="openAuthModal('guard', 'Security Guard Console', 'guard123', 'bg-warning', 'bi-shield-lock-fill', 'Barrier overrides, plate scanning, and security incidents')">
+                                onclick="openAuthModal('guard', 'Security Guard Console', 'guard123', 'bg-warning', 'bi-shield-lock-fill', 'Find Car locator, barrier overrides, ANPR log, and security incidents')">
                             <i class="bi bi-key-fill me-1"></i> Sign In as Guard
                         </button>
                     </div>
                 </div>
             </div>
-
-            <!-- 5. Customer / Driver -->
-            <div class="col">
-                <div class="card card-custom card-hover h-100 border-top border-4 border-info">
-                    <div class="card-body d-flex flex-column text-center p-4">
-                        <div class="stat-icon-wrapper bg-info bg-opacity-10 text-info mx-auto mb-3">
-                            <i class="bi bi-geo-alt-fill"></i>
-                        </div>
-                        <h5 class="fw-bold mb-1">Customer / Driver</h5>
-                        <span class="badge bg-info text-dark mb-3">Driver Self-Service</span>
-                        <p class="text-muted small flex-grow-1 text-start">
-                            "Find My Car" locator, live floor vacancy explorer, real-time EV battery charging gauge, and e-receipt download.
-                        </p>
-                        <div class="bg-light p-2 rounded mb-3 text-start small font-monospace">
-                            <span class="text-muted">Access:</span> Public / Registered<br>
-                            <span class="text-muted">Demo Pass:</span> customer123
-                        </div>
-                        <div class="d-flex flex-column gap-2">
-                            <a href="{% url 'customer_portal' %}" class="btn btn-outline-info text-dark w-100 rounded-pill fw-semibold py-1">
-                                <i class="bi bi-geo-alt me-1"></i> Public Guest Driver
-                            </a>
-                            <button type="button" 
-                                    class="btn btn-info text-dark w-100 rounded-pill fw-semibold py-1 small"
-                                    onclick="openAuthModal('customer', 'Driver Customer Account', 'customer123', 'bg-info', 'bi-person-circle', 'Driver account access and digital receipts')">
-                                <i class="bi bi-key-fill me-1"></i> Sign In as Customer
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
         </div>
     </div>
-
-    <!-- General Corporate Sign-In Form (Alternative Access) -->
-    <!-- <div class="col-12 col-md-8 col-lg-5">
-        <div class="card card-custom">
-            <div class="card-body p-4 p-md-5">
-                <div class="d-flex align-items-center gap-2 mb-3">
-                    <i class="bi bi-shield-check text-primary fs-4"></i>
-                    <h5 class="fw-bold mb-0">Corporate Enterprise Sign-In</h5>
-                </div>
-                <p class="text-muted small mb-4">
-                    Enter any valid staff username and password to authenticate into your workstation:
-                </p>
-
-                <form method="POST" action="{% url 'landing_auth' %}">
-                    {% csrf_token %}
-                    <input type="hidden" name="login_action" value="1">
-                    <input type="hidden" name="next" value="{{ next_url }}">
-                    
-                    <div class="mb-3">
-                        <label for="id_username_main" class="form-label small fw-semibold text-muted">Username / Staff ID</label>
-                        <div class="input-group">
-                            <span class="input-group-text"><i class="bi bi-person"></i></span>
-                            <input type="text" name="username" id="id_username_main" class="form-control" placeholder="admin, manager, operator, guard" required>
-                        </div>
-                    </div>
-
-                    <div class="mb-4">
-                        <label for="id_password_main" class="form-label small fw-semibold text-muted">Password</label>
-                        <div class="input-group">
-                            <span class="input-group-text"><i class="bi bi-lock"></i></span>
-                            <input type="password" name="password" id="id_password_main" class="form-control" placeholder="••••••••" required>
-                        </div>
-                    </div>
-
-                    <button type="submit" class="btn btn-primary w-100 py-2 rounded-pill fw-bold">
-                        <i class="bi bi-box-arrow-in-right me-1"></i> Authenticate & Enter Workstation
-                    </button>
-                </form>
-            </div>
-        </div>
-    </div>
-</div> -->
+</div>
 
 <!-- ========================================================= -->
 <!-- INTERACTIVE STAKEHOLDER AUTHENTICATION MODAL -->
@@ -388,8 +317,7 @@
                 'admin': ['admin', 'Admin / Owner Console', 'admin123', 'bg-dark', 'bi-person-fill-gear', 'Full facility administration and staff management'],
                 'manager': ['manager', 'Operations Manager Console', 'manager123', 'bg-success', 'bi-briefcase-fill', 'Floor management, tariff pricing, and commercial analytics'],
                 'operator': ['operator', 'Gate Operator Terminal', 'operator123', 'bg-primary', 'bi-display', 'Fast vehicle check-in, bay allocation, and billing checkout'],
-                'guard': ['guard', 'Security Guard Console', 'guard123', 'bg-warning', 'bi-shield-lock-fill', 'Barrier overrides, plate scanning, and security incidents'],
-                'customer': ['customer', 'Driver Customer Account', 'customer123', 'bg-info', 'bi-person-circle', 'Driver account access and digital receipts'],
+                'guard': ['guard', 'Security Guard Console', 'guard123', 'bg-warning', 'bi-shield-lock-fill', 'Find Car locator, barrier overrides, ANPR log, and security incidents'],
             };
             const cfg = roleConfigs[role.toLowerCase()];
             if (cfg) {

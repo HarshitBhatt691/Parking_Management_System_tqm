@@ -72,12 +72,18 @@ class Vehicle(models.Model):
         ('Luxury / Van', 'Luxury / Van'),
     ]
 
+    ENTRY_SOURCES = [
+        ('Manual', 'Manual Entry'),
+        ('ANPR', 'ANPR Camera Auto'),
+    ]
+
     license_plate = models.CharField(max_length=20)
     vehicle_type = models.CharField(max_length=50, choices=VEHICLE_TYPES, default='Sedan')
     slot = models.ForeignKey(ParkingSlot, related_name='vehicles', on_delete=models.SET_NULL, null=True, blank=True)
     entry_time = models.DateTimeField(default=timezone.now)
     exit_time = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Parked')
+    entry_source = models.CharField(max_length=20, choices=ENTRY_SOURCES, default='Manual')
     
     # EV Charging Infrastructure fields
     is_ev = models.BooleanField(default=False)
@@ -111,10 +117,10 @@ class Vehicle(models.Model):
         secs = max(0, (end - self.entry_time).total_seconds())
         return max(1, math.ceil(secs / 3600))
 
-    def calculate_fee(self, rate_per_hour=30.00, daily_max_cap=250.00, ev_rate_kwh=15.00):
+    def calculate_fee(self, rate_per_hour=30.00, ev_rate_kwh=15.00):
         """
         Calculates unified parking fee + EV charging power charge.
-        Applies a daily maximum parking cap (₹250/day) to prevent runaway charges.
+        Parking fee increases strictly by total billed hours at the configured hourly rate (no daily limit).
         """
         if not self.exit_time:
             self.exit_time = timezone.now()
@@ -122,11 +128,8 @@ class Vehicle(models.Model):
         duration_seconds = max(0, (self.exit_time - self.entry_time).total_seconds())
         total_hours = max(1, math.ceil(duration_seconds / 3600))
         rate_h = float(rate_per_hour)
-        daily_cap = float(daily_max_cap) if daily_max_cap and float(daily_max_cap) > 0 else (24 * rate_h)
 
-        days = total_hours // 24
-        rem_hours = total_hours % 24
-        computed_parking_fee = (days * daily_cap) + min(daily_cap, rem_hours * rate_h)
+        computed_parking_fee = total_hours * rate_h
         self.parking_fee = round(computed_parking_fee, 2)
 
         # EV Charging Fee Calculation
@@ -215,12 +218,38 @@ class SecurityIncident(models.Model):
         return f"[{self.severity}] {self.incident_type} - {self.timestamp.strftime('%d %b %H:%M')}"
 
 
+class ANPRGateLog(models.Model):
+    SCAN_STATUS_CHOICES = [
+        ('AUTO_REGISTERED', 'Auto-Registered & Barrier Opened'),
+        ('DUPLICATE_BLOCKED', 'Duplicate Active Vehicle Blocked'),
+        ('REJECTED_INVALID_RTO', 'Rejected: Invalid RTO / Unreadable'),
+        ('MANUAL_REVIEW', 'Flagged for Operator Review'),
+    ]
+
+    camera_id = models.CharField(max_length=30, default='GATE-CAM-01')
+    captured_image = models.ImageField(upload_to='anpr_captures/%Y/%m/%d/', null=True, blank=True)
+    raw_ocr_text = models.CharField(max_length=120, blank=True)
+    detected_plate = models.CharField(max_length=20, blank=True)
+    confidence = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
+    status = models.CharField(max_length=30, choices=SCAN_STATUS_CHOICES, default='MANUAL_REVIEW')
+    vehicle = models.ForeignKey(Vehicle, related_name='anpr_logs', on_delete=models.SET_NULL, null=True, blank=True)
+    assigned_slot = models.ForeignKey(ParkingSlot, related_name='anpr_logs', on_delete=models.SET_NULL, null=True, blank=True)
+    notes = models.TextField(blank=True)
+    timestamp = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-timestamp']
+
+    def __str__(self):
+        return f"[{self.camera_id}] {self.detected_plate or 'UNREADABLE'} - {self.status}"
+
+
 class ProfileSettings(models.Model):
     """Commercial Enterprise Facility Configuration."""
     facility_name = models.CharField(max_length=150, default="ParkSmart Pro Multi-Level & EV Hub")
     operator_name = models.CharField(max_length=100, default="Harshit Bhatt (Operations Supervisor)")
     hourly_rate = models.DecimalField(max_digits=6, decimal_places=2, default=30.00)
-    daily_max_rate = models.DecimalField(max_digits=6, decimal_places=2, default=250.00)
+    daily_max_rate = models.DecimalField(max_digits=6, decimal_places=2, default=0.00)  # Deprecated/unused; kept for DB compatibility
     ev_rate_per_kwh = models.DecimalField(max_digits=6, decimal_places=2, default=15.00)
     total_capacity = models.IntegerField(default=48)
     contact_email = models.EmailField(default="support@parksmartpro.in")

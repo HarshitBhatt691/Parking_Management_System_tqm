@@ -18,7 +18,6 @@ def seed():
     config.facility_name = "ParkSmart Pro Enterprise Multi-Level & EV Hub"
     config.operator_name = "Harshit Bhatt (Operations Supervisor)"
     config.hourly_rate = 30.00
-    config.daily_max_rate = 250.00
     config.ev_rate_per_kwh = 15.00
     config.total_capacity = 48
     config.contact_email = "support@parksmartpro.in"
@@ -31,7 +30,6 @@ def seed():
         ("manager", "manager123", "Operations Manager", True, False),
         ("operator", "operator123", "Gate Operator / Cashier", False, False),
         ("guard", "guard123", "Head Security Guard", False, False),
-        ("customer", "customer123", "Registered Driver / Customer", False, False),
         ("harshit008", "harshit123", "Harshit Bhatt (Owner)", True, True),
     ]
     for username, password, first_name, is_staff, is_superuser in stakeholders:
@@ -179,7 +177,7 @@ def seed():
         for plate, vtype, hrs, is_ev, kwh in historical_plates:
             entry = now - timedelta(days=random.randint(1, 5), hours=hrs + 2)
             exit = entry + timedelta(hours=hrs)
-            parking_fee = min(250.0, hrs * 30.00)
+            parking_fee = hrs * 30.00
             ev_fee = round(kwh * 15.00, 2) if is_ev else 0.00
             total_fee = parking_fee + ev_fee
 
